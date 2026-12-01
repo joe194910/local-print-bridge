@@ -1,0 +1,22 @@
+server:
+  port: 19527
+  servlet:
+    context-path: /api
+
+spring:
+  application:
+    name: printer-service
+  servlet:
+    multipart:
+      max-file-size: 100MB
+      max-request-size: 100MB
+  mvc:
+    pathmatch:
+      matching-strategy: ant_path_matcher
+
+# Swagger配置
+springfox:
+  documentation:
+    swagger-ui:
+      enabled: true
+    enabled: true 

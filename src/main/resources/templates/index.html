@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <title>打印机管理系统</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        .printer-card {
+            margin-bottom: 20px;
+        }
+        .printer-info {
+            margin: 5px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container mt-4">
+        <h1 class="mb-4">打印机管理系统</h1>
+        
+        <div class="row" id="printerList">
+            <!-- 打印机列表将通过JavaScript动态加载 -->
+        </div>
+
+        <div class="mt-4">
+            <h3>文件打印</h3>
+            <form id="printForm" class="mt-3">
+                <div class="mb-3">
+                    <label for="printerSelect" class="form-label">选择打印机</label>
+                    <select class="form-select" id="printerSelect" name="printerName">
+                        <option value="">使用默认打印机</option>
+                    </select>
+                </div>
+                <div class="mb-3">
+                    <label for="file" class="form-label">选择文件</label>
+                    <input type="file" class="form-control" id="file" name="file" required>
+                </div>
+                <button type="submit" class="btn btn-primary">打印</button>
+            </form>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        // 加载打印机列表
+        function loadPrinters() {
+            fetch('/api/printer/list')
+                .then(response => response.json())
+                .then(printers => {
+                    const printerList = document.getElementById('printerList');
+                    const printerSelect = document.getElementById('printerSelect');
+                    
+                    printerList.innerHTML = '';
+                    printers.forEach(printer => {
+                        // 添加到打印机列表显示
+                        const card = document.createElement('div');
+                        card.className = 'col-md-4 printer-card';
+                        card.innerHTML = `
+                            <div class="card">
+                                <div class="card-body">
+                                    <h5 class="card-title">${printer.name} ${printer.isDefault ? '(默认)' : ''}</h5>
+                                    <p class="printer-info">状态: ${printer.status || '未知'}</p>
+                                    <p class="printer-info">位置: ${printer.location || '未知'}</p>
+                                    <p class="printer-info">型号: ${printer.model || '未知'}</p>
+                                    <p class="printer-info">制造商: ${printer.manufacturer || '未知'}</p>
+                                </div>
+                            </div>
+                        `;
+                        printerList.appendChild(card);
+
+                        // 添加到打印机选择下拉框
+                        const option = document.createElement('option');
+                        option.value = printer.name;
+                        option.text = printer.name + (printer.isDefault ? ' (默认)' : '');
+                        printerSelect.appendChild(option);
+                    });
+                })
+                .catch(error => console.error('Error loading printers:', error));
+        }
+
+        // 处理打印表单提交
+        document.getElementById('printForm').onsubmit = function(e) {
+            e.preventDefault();
+            const formData = new FormData();
+            const printerName = document.getElementById('printerSelect').value;
+            const file = document.getElementById('file').files[0];
+
+            if (printerName) {
+                formData.append('printerName', printerName);
+            }
+            formData.append('file', file);
+
+            fetch('/api/printer/print', {
+                method: 'POST',
+                body: formData
+            })
+            .then(response => response.json())
+            .then(result => {
+                alert(result ? '打印成功！' : '打印失败！');
+            })
+            .catch(error => {
+                console.error('Error printing:', error);
+                alert('打印出错：' + error);
+            });
+        };
+
+        // 页面加载时获取打印机列表
+        document.addEventListener('DOMContentLoaded', loadPrinters);
+    </script>
+</body>
+</html> 

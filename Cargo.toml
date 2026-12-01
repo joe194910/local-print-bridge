@@ -1,0 +1,51 @@
+[package]
+name = "local-printer-service"
+version = "2.0.1"
+edition = "2021"
+rust-version = "1.77.2"
+description = "Windows local PDF printing bridge with an egui desktop console"
+
+[dependencies]
+anyhow = "=1.0.86"
+bitflags = "=2.4.2"
+chrono = { version = "=0.4.38", default-features = false, features = ["clock"] }
+crossbeam-channel = "=0.5.15"
+eframe = { version = "=0.27.2", default-features = false, features = ["default_fonts", "glow", "wgpu"] }
+egui = "=0.27.2"
+libloading = "=0.8.3"
+jobserver = "=0.1.28"
+indexmap = "=2.2.6"
+parking_lot = "=0.12.3"
+percent-encoding = "=2.3.2"
+serde = { version = "=1.0.203", features = ["derive"] }
+serde_json = "=1.0.117"
+tempfile = "=3.10.1"
+tiny_http = "=0.12.0"
+toml = "=0.8.13"
+tray-icon = "=0.14.3"
+ureq = { version = "=2.9.7", default-features = false, features = ["tls"] }
+unicode-segmentation = "=1.11.0"
+url = "=2.5.0"
+uuid = { version = "=1.8.0", features = ["v4"] }
+winreg = "=0.52.0"
+windows-sys = { version = "=0.52.0", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Printing",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+    "Win32_Storage_Xps",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+zeroize = "=1.7.0"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+panic = "abort"
+strip = "symbols"
+

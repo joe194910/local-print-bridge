@@ -1,0 +1,24 @@
+# Rust build output
+/target/
+/target-*/
+
+# Packaged executables and release bundles
+/dist/
+/*.exe
+/vendor/pdfium/*.tgz
+/vendor/pdfium/*.download
+
+# Local IDE state
+/.idea/
+*.iml
+
+# Local automation metadata
+/.github/modernize/
+
+# Runtime configuration and logs
+/config.toml
+*.log
+
+# Operating system files
+Thumbs.db
+.DS_Store

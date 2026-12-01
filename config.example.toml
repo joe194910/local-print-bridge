@@ -1,0 +1,23 @@
+# localhost、*.localhost、127.x.x.x 和 [::1] 会自动通过，无需填写。
+# 以下列表仅用于兼容必须从非本机域名打开的旧业务网页。
+allowed_origins = [
+    "http://localhost:8080",
+    "http://127.0.0.1:8080",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+max_download_mb = 100
+connect_timeout_secs = 5
+download_timeout_secs = 18
+download_retries = 3
+retry_delay_ms = 800
+max_parallel_printers = 4
+log_retention_days = 14
+start_with_windows = false
+start_minimized = false
+render_dpi = 300
+
+# GitLab 项目创建后填写更新清单地址；留空时“更新”按钮只显示待配置提示。
+update_manifest_url = ""
+
