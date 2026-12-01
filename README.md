@@ -2,7 +2,7 @@
 
 LocalPrintBridge 是一个面向 Windows 的本地 PDF 打印桥接服务。它在业务网页与 Windows 打印队列之间提供稳定的 HTTP 接口，并附带桌面管理界面，用于查看服务状态、刷新打印机、追踪打印任务和调整运行配置。
 
-当前版本：`2.0.1`
+当前版本：`2.0.2`
 
 ## 主要能力
 
@@ -13,6 +13,7 @@ LocalPrintBridge 是一个面向 Windows 的本地 PDF 打印桥接服务。它�
 - 不依赖 Adobe Reader、浏览器、Office 或系统默认 PDF 查看器。
 - 提供服务概览、打印机列表、打印任务、请求日志、设置和诊断页面。
 - 支持系统托盘、单实例运行、开机启动和最小化到托盘。
+- 启动时异步检查官方发布版本，发现新版后可在应用内下载安装并自动重启。
 - 支持 Windows 10/11，并保留 Windows 7 兼容构建方案。
 - 对下载地址日志进行脱敏，不记录 URL 查询参数中的签名信息。
 
@@ -84,7 +85,7 @@ GET /api/health
   "msg": "服务正常",
   "data": {
     "service": "local-printer-service",
-    "version": "2.0.1",
+    "version": "2.0.2",
     "address": "127.0.0.1:19528",
     "printerCount": 3
   }
@@ -184,6 +185,8 @@ Content-Type: application/json
 | `start_with_windows` | `false` | 登录 Windows 后自动启动 |
 | `start_minimized` | `false` | 自动启动时隐藏到托盘 |
 | `render_dpi` | `300` | PDF 打印渲染 DPI |
+
+软件更新地址固定在官方发布渠道，不需要用户配置，也不会在界面中展示代码托管平台信息。最新版仅显示下载图标；检测到新版后显示“更新”，点击即可查看下载进度并自动完成替换和重启。
 
 ## 构建项目
 

@@ -117,7 +117,7 @@ impl Pdfium {
         let c_path = CString::new(encoded.as_bytes()).context("PDF 路径包含非法字符")?;
         let document = unsafe { (self.load_document)(c_path.as_ptr(), std::ptr::null()) };
         if document.is_null() {
-            let code = unsafe { (self.get_last_error)() } as u32;
+            let code = unsafe { (self.get_last_error)() };
             return if code == FPDF_ERR_PASSWORD {
                 Err(anyhow!("打印文件已加密，无法打印"))
             } else {
@@ -184,8 +184,8 @@ impl PdfEngine {
 
     pub fn page_count(&self, path: &Path) -> Result<usize> {
         let engine = self.inner.lock();
-        let result = engine.open_document(path)?.page_count();
-        result
+        let count = engine.open_document(path)?.page_count()?;
+        Ok(count)
     }
 
     pub fn render_pages<F>(&self, path: &Path, dpi: u32, mut callback: F) -> Result<usize>

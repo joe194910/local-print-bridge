@@ -5,7 +5,8 @@ use crate::model::{
 };
 use crate::runtime::RuntimeCommand;
 use crate::single_instance::SingleInstance;
-use crossbeam_channel::Sender;
+use crate::updater::{self, CheckResult, ReleaseInfo, UpdateEvent};
+use crossbeam_channel::{Receiver, Sender};
 use eframe::egui::{
     self, Align, Color32, FontData, FontDefinitions, FontFamily, Frame, Layout, Margin, RichText,
     Rounding, Stroke, TextStyle, Vec2,
@@ -66,6 +67,24 @@ struct TrayState {
     exit_id: MenuId,
 }
 
+#[derive(Clone, Debug)]
+enum UpdateUiState {
+    Checking,
+    Current {
+        latest_version: String,
+    },
+    Available(ReleaseInfo),
+    Downloading {
+        release: ReleaseInfo,
+        downloaded: u64,
+        total: Option<u64>,
+    },
+    Installing {
+        version: String,
+    },
+    Failed(String),
+}
+
 pub struct PrinterApp {
     state: Arc<AppState>,
     config_store: ConfigStore,
@@ -84,6 +103,10 @@ pub struct PrinterApp {
     restore_guard_frames: u8,
     center_on_first_frame: bool,
     update_message: Option<(Instant, String)>,
+    update_tx: Sender<UpdateEvent>,
+    update_rx: Receiver<UpdateEvent>,
+    update_state: UpdateUiState,
+    update_details: bool,
     printer_refresh_requested: bool,
     last_printer_refresh_revision: u64,
 }
@@ -137,6 +160,8 @@ impl PrinterApp {
             .read()
             .map(|value| value.revision)
             .unwrap_or_default();
+        let (update_tx, update_rx) = crossbeam_channel::unbounded();
+        updater::check_for_updates(update_tx.clone());
         Self {
             state,
             config_store,
@@ -155,6 +180,10 @@ impl PrinterApp {
             restore_guard_frames: 0,
             center_on_first_frame: true,
             update_message: None,
+            update_tx,
+            update_rx,
+            update_state: UpdateUiState::Checking,
+            update_details: false,
             printer_refresh_requested: false,
             last_printer_refresh_revision,
         }
@@ -307,27 +336,77 @@ impl PrinterApp {
                                 });
                             });
                         ui.add_space(12.0);
-                        let update = ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("更新")
-                                        .size(13.0)
-                                        .strong()
-                                        .color(Color32::WHITE),
-                                )
-                                .min_size(Vec2::new(88.0, 38.0))
-                                .fill(TEXT)
-                                .stroke(Stroke::NONE)
-                                .rounding(9.0),
-                            )
-                            .on_hover_text("检查并安装新版本");
-                        if update.clicked() {
-                            let message = if self.settings.update_manifest_url.is_empty() {
-                                "更新入口已准备好；请先提供 GitLab 项目或更新清单地址。"
-                            } else {
-                                "更新地址已经配置，版本检查与下载逻辑将在下一步接入。"
+                        let (label, fill, foreground, border, enabled, hover) =
+                            match &self.update_state {
+                                UpdateUiState::Checking => (
+                                    None,
+                                    SURFACE_ALT,
+                                    MUTED.gamma_multiply(0.65),
+                                    BORDER,
+                                    false,
+                                    "正在检查新版本".to_owned(),
+                                ),
+                                UpdateUiState::Current { latest_version } => (
+                                    None,
+                                    PANEL,
+                                    MUTED,
+                                    BORDER,
+                                    true,
+                                    format!("当前已是最新版 v{latest_version}，点击重新检查"),
+                                ),
+                                UpdateUiState::Available(release) => (
+                                    Some("更新".to_owned()),
+                                    TEXT,
+                                    Color32::WHITE,
+                                    Color32::TRANSPARENT,
+                                    true,
+                                    format!("下载并安装 v{}", release.version),
+                                ),
+                                UpdateUiState::Downloading {
+                                    downloaded, total, ..
+                                } => {
+                                    let progress = total
+                                        .filter(|value| *value > 0)
+                                        .map(|value| downloaded.saturating_mul(100) / value)
+                                        .unwrap_or(0)
+                                        .min(100);
+                                    (
+                                        Some(format!("{progress}%")),
+                                        TEXT,
+                                        Color32::WHITE,
+                                        Color32::TRANSPARENT,
+                                        false,
+                                        "正在下载新版本".to_owned(),
+                                    )
+                                }
+                                UpdateUiState::Installing { .. } => (
+                                    Some("安装中".to_owned()),
+                                    TEXT,
+                                    Color32::WHITE,
+                                    Color32::TRANSPARENT,
+                                    false,
+                                    "正在安装并重新启动".to_owned(),
+                                ),
+                                UpdateUiState::Failed(message) => (
+                                    None,
+                                    PANEL,
+                                    RED,
+                                    RED.gamma_multiply(0.35),
+                                    true,
+                                    format!("检查更新失败：{message}。点击重试"),
+                                ),
                             };
-                            self.update_message = Some((Instant::now(), message.to_owned()));
+                        let update = download_update_button(
+                            ui,
+                            label.as_deref(),
+                            fill,
+                            foreground,
+                            border,
+                            enabled,
+                        )
+                        .on_hover_text(hover);
+                        if update.clicked() {
+                            self.handle_update_button();
                         }
                     });
                 });
@@ -903,26 +982,33 @@ impl PrinterApp {
         });
         ui.add_space(14.0);
 
-        section(ui, "软件更新", |ui| {
+        section(ui, "自动更新", |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(
-                        RichText::new("GitLab 更新源")
+                        RichText::new("保持应用为最新版本")
                             .size(13.0)
                             .strong()
                             .color(TEXT),
                     );
                     ui.label(
-                        RichText::new("顶部已加入“更新”入口，收到项目链接后接入版本检查与安装。")
-                            .size(12.0)
-                            .color(MUTED),
+                        RichText::new(
+                            "应用启动时自动检查官方发布版本，不会上传打印文件或本机数据。",
+                        )
+                        .size(12.0)
+                        .color(MUTED),
                     );
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if self.settings.update_manifest_url.is_empty() {
-                        badge(ui, "等待配置", ORANGE);
-                    } else {
-                        badge(ui, "已配置", GREEN);
+                    match &self.update_state {
+                        UpdateUiState::Checking => badge(ui, "检查中", ORANGE),
+                        UpdateUiState::Current { .. } => badge(ui, "已是最新", GREEN),
+                        UpdateUiState::Available(release) => {
+                            badge(ui, &format!("可更新 v{}", release.version), PRIMARY)
+                        }
+                        UpdateUiState::Downloading { .. } => badge(ui, "下载中", PRIMARY),
+                        UpdateUiState::Installing { .. } => badge(ui, "安装中", PRIMARY),
+                        UpdateUiState::Failed(_) => badge(ui, "检查失败", RED),
                     }
                 });
             });
@@ -1093,10 +1179,187 @@ impl PrinterApp {
             });
         ctx.request_repaint_after(Duration::from_millis(100));
     }
+
+    fn handle_update_button(&mut self) {
+        match self.update_state.clone() {
+            UpdateUiState::Available(release) => {
+                self.update_details = false;
+                self.update_state = UpdateUiState::Downloading {
+                    release: release.clone(),
+                    downloaded: 0,
+                    total: Some(release.size),
+                };
+                updater::download_update(release, self.update_tx.clone());
+            }
+            UpdateUiState::Current { .. } | UpdateUiState::Failed(_) => {
+                self.update_state = UpdateUiState::Checking;
+                updater::check_for_updates(self.update_tx.clone());
+            }
+            _ => {}
+        }
+    }
+
+    fn poll_update_events(&mut self, ctx: &egui::Context) {
+        while let Ok(event) = self.update_rx.try_recv() {
+            match event {
+                UpdateEvent::Checked(Ok(CheckResult::Current { latest_version })) => {
+                    self.update_state = UpdateUiState::Current { latest_version };
+                }
+                UpdateEvent::Checked(Ok(CheckResult::Available(release))) => {
+                    self.update_message = Some((
+                        Instant::now(),
+                        format!("发现新版本 v{}，点击顶部更新按钮即可安装", release.version),
+                    ));
+                    self.update_state = UpdateUiState::Available(release);
+                }
+                UpdateEvent::Checked(Err(message)) => {
+                    self.update_state = UpdateUiState::Failed(message);
+                }
+                UpdateEvent::DownloadProgress { downloaded, total } => {
+                    if let UpdateUiState::Downloading {
+                        downloaded: current,
+                        total: current_total,
+                        ..
+                    } = &mut self.update_state
+                    {
+                        *current = downloaded;
+                        *current_total = total.or(*current_total);
+                    }
+                }
+                UpdateEvent::Downloaded(Ok(path)) => {
+                    let version = match &self.update_state {
+                        UpdateUiState::Downloading { release, .. } => release.version.clone(),
+                        _ => "新版".to_owned(),
+                    };
+                    match updater::launch_update_helper(&path) {
+                        Ok(()) => {
+                            self.update_state = UpdateUiState::Installing { version };
+                            let _ = self.command_tx.send(RuntimeCommand::Shutdown);
+                            self.allow_exit.store(true, Ordering::SeqCst);
+                        }
+                        Err(error) => {
+                            let message = error.to_string();
+                            self.update_message = Some((Instant::now(), message.clone()));
+                            self.update_state = UpdateUiState::Failed(message);
+                        }
+                    }
+                }
+                UpdateEvent::Downloaded(Err(message)) => {
+                    self.update_message = Some((Instant::now(), message.clone()));
+                    self.update_state = UpdateUiState::Failed(message);
+                }
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    fn update_progress_window(&mut self, ctx: &egui::Context) {
+        let state = self.update_state.clone();
+        match state {
+            UpdateUiState::Downloading {
+                release,
+                downloaded,
+                total,
+            } => {
+                let total = total.unwrap_or(release.size).max(1);
+                let progress = (downloaded as f32 / total as f32).clamp(0.0, 1.0);
+                egui::Window::new("软件更新")
+                    .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                    .fixed_size(Vec2::new(520.0, 230.0))
+                    .collapsible(false)
+                    .resizable(false)
+                    .title_bar(true)
+                    .show(ctx, |ui| {
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("正在下载新版本")
+                                .size(18.0)
+                                .strong()
+                                .color(TEXT),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "LocalPrintBridge v{} 正在准备安装，请稍候。",
+                                release.version
+                            ))
+                            .size(13.0)
+                            .color(MUTED),
+                        );
+                        ui.add_space(18.0);
+                        ui.add(
+                            egui::ProgressBar::new(progress)
+                                .desired_width(ui.available_width())
+                                .show_percentage(),
+                        );
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} / {}",
+                                    format_bytes(downloaded),
+                                    format_bytes(total)
+                                ))
+                                .size(12.0)
+                                .color(MUTED),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui
+                                    .small_button(if self.update_details {
+                                        "隐藏详情"
+                                    } else {
+                                        "显示详情"
+                                    })
+                                    .clicked()
+                                {
+                                    self.update_details = !self.update_details;
+                                }
+                            });
+                        });
+                        if self.update_details {
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "版本：{}    文件：{}",
+                                    release.tag, release.asset_name
+                                ))
+                                .size(11.0)
+                                .color(MUTED),
+                            );
+                        }
+                    });
+                ctx.request_repaint_after(Duration::from_millis(80));
+            }
+            UpdateUiState::Installing { version } => {
+                egui::Window::new("软件更新")
+                    .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                    .fixed_size(Vec2::new(460.0, 150.0))
+                    .collapsible(false)
+                    .resizable(false)
+                    .show(ctx, |ui| {
+                        ui.add_space(12.0);
+                        ui.label(
+                            RichText::new(format!("正在安装 v{version}"))
+                                .size(18.0)
+                                .strong()
+                                .color(TEXT),
+                        );
+                        ui.label(
+                            RichText::new("应用即将关闭并自动重新启动，请稍候。")
+                                .size(13.0)
+                                .color(MUTED),
+                        );
+                        ui.add_space(16.0);
+                        ui.add(egui::ProgressBar::new(1.0).desired_width(ui.available_width()));
+                    });
+            }
+            _ => {}
+        }
+    }
 }
 
 impl eframe::App for PrinterApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_update_events(ctx);
         if self.allow_exit.load(Ordering::SeqCst) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
@@ -1152,6 +1415,7 @@ impl eframe::App for PrinterApp {
                 }
             });
         self.update_notice(ctx);
+        self.update_progress_window(ctx);
         ctx.request_repaint_after(Duration::from_millis(350));
     }
 }
@@ -1543,4 +1807,113 @@ fn option_ms(value: Option<u128>) -> String {
 
 fn open_path(path: std::path::PathBuf) {
     let _ = Command::new("explorer.exe").arg(path).spawn();
+}
+
+fn format_bytes(value: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    let value = value as f64;
+    if value >= MB {
+        format!("{:.1} MB", value / MB)
+    } else if value >= KB {
+        format!("{:.0} KB", value / KB)
+    } else {
+        format!("{} B", value as u64)
+    }
+}
+
+fn download_update_button(
+    ui: &mut egui::Ui,
+    label: Option<&str>,
+    fill: Color32,
+    foreground: Color32,
+    border: Color32,
+    enabled: bool,
+) -> egui::Response {
+    let size = Vec2::new(if label.is_some() { 88.0 } else { 42.0 }, 38.0);
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let hovered_fill = if fill == TEXT {
+        SIDEBAR_ACTIVE
+    } else {
+        SURFACE_ALT
+    };
+    ui.painter().rect(
+        rect,
+        Rounding::same(9.0),
+        if response.hovered() && enabled {
+            hovered_fill
+        } else {
+            fill
+        },
+        Stroke::new(1.0, border),
+    );
+
+    let icon_center = egui::pos2(
+        if label.is_some() {
+            rect.left() + 21.0
+        } else {
+            rect.center().x
+        },
+        rect.center().y - 1.0,
+    );
+    let stroke = Stroke::new(1.8, foreground);
+    let painter = ui.painter();
+    painter.line_segment(
+        [
+            icon_center + Vec2::new(0.0, -7.0),
+            icon_center + Vec2::new(0.0, 3.0),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            icon_center + Vec2::new(-4.0, -1.0),
+            icon_center + Vec2::new(0.0, 3.0),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            icon_center + Vec2::new(0.0, 3.0),
+            icon_center + Vec2::new(4.0, -1.0),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            icon_center + Vec2::new(-6.5, 5.0),
+            icon_center + Vec2::new(-6.5, 8.0),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            icon_center + Vec2::new(-6.5, 8.0),
+            icon_center + Vec2::new(6.5, 8.0),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            icon_center + Vec2::new(6.5, 8.0),
+            icon_center + Vec2::new(6.5, 5.0),
+        ],
+        stroke,
+    );
+
+    if let Some(label) = label {
+        painter.text(
+            egui::pos2(rect.left() + 39.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(13.0),
+            foreground,
+        );
+    }
+    response
 }

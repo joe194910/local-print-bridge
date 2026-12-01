@@ -17,7 +17,3 @@ log_retention_days = 14
 start_with_windows = false
 start_minimized = false
 render_dpi = 300
-
-# GitLab 项目创建后填写更新清单地址；留空时“更新”按钮只显示待配置提示。
-update_manifest_url = ""
-

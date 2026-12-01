@@ -23,7 +23,6 @@ pub struct AppConfig {
     pub start_with_windows: bool,
     pub start_minimized: bool,
     pub render_dpi: u32,
-    pub update_manifest_url: String,
 }
 
 impl Default for AppConfig {
@@ -45,7 +44,6 @@ impl Default for AppConfig {
             start_with_windows: false,
             start_minimized: false,
             render_dpi: 300,
-            update_manifest_url: String::new(),
         }
     }
 }
@@ -60,7 +58,6 @@ impl AppConfig {
         self.max_parallel_printers = self.max_parallel_printers.clamp(1, 8);
         self.log_retention_days = self.log_retention_days.clamp(1, 90);
         self.render_dpi = self.render_dpi.clamp(96, 600);
-        self.update_manifest_url = self.update_manifest_url.trim().to_owned();
         self.allowed_origins
             .retain(|item| !item.trim().is_empty() && item.trim() != "*");
         self.allowed_origins.sort();
@@ -122,7 +119,7 @@ impl ConfigStore {
 pub fn app_data_dir() -> PathBuf {
     let base = env::var_os("APPDATA")
         .map(PathBuf::from)
-        .unwrap_or_else(|| env::temp_dir());
+        .unwrap_or_else(env::temp_dir);
     base.join("LocalPrinterService")
 }
 
@@ -183,7 +180,6 @@ mod tests {
             start_with_windows: false,
             start_minimized: false,
             render_dpi: 10,
-            update_manifest_url: String::new(),
         };
         config.validate();
         assert_eq!(config.allowed_origins, vec!["https://erp.example.com"]);

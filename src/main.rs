@@ -11,6 +11,7 @@ mod printers;
 mod printing;
 mod runtime;
 mod single_instance;
+mod updater;
 
 use app::PrinterApp;
 use model::{APP_ID, APP_NAME, SERVICE_ADDR};
@@ -31,9 +32,13 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const HEALTH_URL: &str = "http://127.0.0.1:19528/api/health";
 
 fn main() -> anyhow::Result<()> {
+    if updater::apply_update_if_requested()? {
+        return Ok(());
+    }
     let Some(instance) = acquire_startup_instance()? else {
         return Ok(());
     };
+    updater::schedule_cache_cleanup();
 
     if std::env::var_os("WGPU_BACKEND").is_none() {
         // DX12 is preferred on Windows 10/11. Windows 7 must avoid loading the DX12 backend.
