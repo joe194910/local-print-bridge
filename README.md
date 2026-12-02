@@ -4,6 +4,22 @@ LocalPrintBridge 是一个面向 Windows 的本地 PDF 打印桥接服务。它�
 
 当前版本：`2.0.2`
 
+## 界面预览
+
+### 运行概览
+
+![LocalPrintBridge 运行概览](artifacts/app-overview.png)
+
+### 打印机列表
+
+![LocalPrintBridge 打印机列表](artifacts/app-printers.png)
+
+### 服务设置
+
+![LocalPrintBridge 服务设置](artifacts/app-settings.png)
+
+> 界面会随版本持续优化，具体功能与显示内容以当前发行版本为准。
+
 ## 主要能力
 
 - 仅监听本机回环地址 `127.0.0.1:19528`，不直接暴露到局域网或公网。
